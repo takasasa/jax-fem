@@ -72,7 +72,7 @@ def umfpack_solve(A, b):
     logger.debug(f'Scipy Solver - Finished solving, linear solve res = {np.linalg.norm(Asp @ x - b)}')
     return x
 
-def petsc_solve(A, b, ksp_type, pc_type):
+def petsc_solve(A, b, ksp_type, pc_type, solver_type=None):
     rhs = PETSc.Vec().createSeq(len(b))
     rhs.setValues(range(len(b)), onp.array(b))
     ksp = PETSc.KSP().create()
@@ -81,9 +81,18 @@ def petsc_solve(A, b, ksp_type, pc_type):
     ksp.setType(ksp_type)
     ksp.pc.setType(pc_type)
 
-    # TODO: This works better. Do we need to generalize the code a little bit?
-    if ksp_type == 'tfqmr':
+    # Set direct solver backend (e.g. 'mumps', 'superlu_dist')
+    if solver_type is not None:
+        ksp.pc.setFactorSolverType(solver_type)
+    elif ksp_type == 'tfqmr':
         ksp.pc.setFactorSolverType('mumps')
+
+    # SuperLU_dist GPU mode: controlled by SUPERLU_ACC_OFFLOAD env var
+    import os as _os
+    if solver_type == 'superlu_dist':
+        _os.environ['SUPERLU_ACC_OFFLOAD'] = '1'
+    else:
+        _os.environ.pop('SUPERLU_ACC_OFFLOAD', None)
 
     logger.debug(f'PETSc Solver - Solving linear system with ksp_type = {ksp.getType()}, pc = {ksp.pc.getType()}')
     x = PETSc.Vec().createSeq(len(b))
@@ -185,10 +194,11 @@ def linear_solver(A, b, x0, solver_options):
         x = AMGX_solve(A, b, x0)
     elif 'umfpack_solver' in solver_options:
         x = umfpack_solve(A, b)
-    elif 'petsc_solver' in solver_options:   
-        ksp_type = solver_options['petsc_solver']['ksp_type'] if 'ksp_type' in solver_options['petsc_solver'] else 'bcgsl' 
+    elif 'petsc_solver' in solver_options:
+        ksp_type = solver_options['petsc_solver']['ksp_type'] if 'ksp_type' in solver_options['petsc_solver'] else 'bcgsl'
         pc_type = solver_options['petsc_solver']['pc_type'] if 'pc_type' in solver_options['petsc_solver'] else 'ilu'
-        x = petsc_solve(A, b, ksp_type, pc_type)
+        solver_type = solver_options['petsc_solver'].get('pc_factor_mat_solver_type', None)
+        x = petsc_solve(A, b, ksp_type, pc_type, solver_type=solver_type)
     elif 'custom_solver' in solver_options:
         # Users can define their own solver
         custom_solver = solver_options['custom_solver']
